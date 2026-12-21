@@ -21,7 +21,9 @@ and last longer when other drivers confirm them.
 
 **Measured** (20 banking questions, details in "What the benchmark showed"):
 without the memory, a rejected answer came back 7 to 10 times out of 20 with a
-1.5B model and 18 out of 20 with a 7B model. With it: 0 out of 40.
+1.5B model and 18 out of 20 with a 7B model. With it: 0 out of 40. With the
+second attempt (v0.4), the 1.5B model gave a new answer instead of a block for
+17 questions out of 20; the 7B model, which repeats itself more, for 3.
 What it does **not** do: find the right answer in the model's place. Telling
 the model about the rejection barely changed the answers of either model
 (1.5B and 7B); the guarantee comes from checking the answer after the call. It works on top of
@@ -113,6 +115,28 @@ What this means:
   The price: with `block`, most repeats ended with the escalation message. v0.4
   adds a second attempt before giving up (see `PITFALL_RETRY_*`).
 - One run per configuration, 20 questions: treat differences of 2 or 3 as noise.
+
+**Second attempt (v0.4, `block` + `hint`, same model asked again at temperature 1.0):**
+
+| out of 20 rephrased questions | 1.5B | 7B |
+|---|---|---|
+| repeats without the memory | 10 | 17 |
+| rejected answer served | **0** | **0** |
+| new answer, served with the notice | **17** | 3 |
+| blocked (escalation message) | 2 | 16 |
+| rephrasing not recognised | 1 | 1 |
+
+- On the 1.5B model, the second attempt turns the memory from "mostly blocks"
+  into "mostly answers differently": 18 blocked in v0.3, 2 now.
+- On the 7B model it barely helps: a confident model gives the same answer
+  again, even at a higher temperature and told to answer differently. Use
+  `PITFALL_RETRY_MODEL` to ask another model instead, or accept the block.
+- "New" means *different from the rejected answer*, not *correct*: that is why
+  it is served with the notice. Some new answers were just above the threshold
+  (0.20 to 0.22), so they may be the same idea reworded.
+- The benchmark rejects every first answer, right or wrong. In real use, a model
+  that keeps giving the same answer after a thumbs-down may be right and the
+  user wrong: blocked questions are worth reviewing, not only counting.
 
 ### With a cache
 
