@@ -1,5 +1,8 @@
 # pitfall-memory
 
+[![tests](https://github.com/mahermj82/pitfall-memory/actions/workflows/tests.yml/badge.svg)](https://github.com/mahermj82/pitfall-memory/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **pitfall-memory turns users' thumbs-down into rules enforced by your LLM gateway.**
 
 > Status: **experimental** (v0.4). Tested end to end on a LiteLLM gateway in

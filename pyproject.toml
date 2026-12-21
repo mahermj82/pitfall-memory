@@ -18,6 +18,10 @@ classifiers = [
 # The core has no dependencies. Pick the extras you need.
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/mahermj82/pitfall-memory"
+Issues = "https://github.com/mahermj82/pitfall-memory/issues"
+
 [project.optional-dependencies]
 postgres = ["asyncpg>=0.29", "pgvector>=0.2.5"]
 litellm = ["litellm>=1.50"]
