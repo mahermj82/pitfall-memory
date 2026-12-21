@@ -9,7 +9,7 @@ from pitfall_memory import HashingEmbedder, InMemoryStore, PitfallMemory, inject
 
 
 async def fake_llm(messages):
-    warned = any("rejected_answer" in m["content"] for m in messages if m["role"] == "system")
+    warned = any(m["role"] == "system" for m in messages)  # a warning was added
     return "I am not sure: please check your contract." if warned else "Article L.999-1 sets it."
 
 
@@ -26,6 +26,8 @@ async def main():
         if check.warning:
             messages = inject_warning(messages, check.warning)
         answer = await fake_llm(messages)
+        if check.rejections and await memory.is_repeat(answer, check.rejections):
+            return None, "(repeat of a rejected answer: blocked)"
         answer_id = await memory.record(question, answer, warned_by=check.warned_ids,
                                         embedding=check.embedding)
         return answer_id, answer
