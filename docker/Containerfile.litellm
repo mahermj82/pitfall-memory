@@ -1,0 +1,29 @@
+# Your existing LiteLLM image + pitfall-memory.
+#
+#   LITELLM_IMAGE=$(kubectl get deploy litellm -n ia-gateway \
+#       -o jsonpath='{.spec.template.spec.containers[0].image}')
+#   podman build -f docker/Containerfile.litellm \
+#       --build-arg LITELLM_IMAGE=$LITELLM_IMAGE \
+#       -t localhost/litellm-pitfall:0.1.0 .
+#
+# Building on top of the image you already run keeps the same LiteLLM
+# version and the same Python: only the hook is added.
+# Recent LiteLLM images use a uv virtualenv without pip: use uv when it is
+# there, otherwise bootstrap pip with ensurepip.
+
+ARG LITELLM_IMAGE=ghcr.io/berriai/litellm:main-stable
+FROM ${LITELLM_IMAGE}
+
+USER root
+COPY pyproject.toml README.md LICENSE /tmp/pitfall-memory/
+COPY src /tmp/pitfall-memory/src
+RUN set -e; \
+    PY=$(command -v python3); \
+    if command -v uv >/dev/null 2>&1; then \
+        uv pip install --python "$PY" --no-cache "/tmp/pitfall-memory[postgres]"; \
+    else \
+        "$PY" -m ensurepip --upgrade >/dev/null && \
+        "$PY" -m pip install --no-cache-dir "/tmp/pitfall-memory[postgres]"; \
+    fi; \
+    "$PY" -c "import pitfall_memory.litellm_hook" ; \
+    rm -rf /tmp/pitfall-memory

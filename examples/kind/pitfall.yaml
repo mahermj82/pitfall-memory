@@ -1,0 +1,160 @@
+# Example from the author's lab: LiteLLM in namespace ia-gateway, Ollama in ia-serving.
+# Adapt namespaces, addresses, models and passwords to your cluster.
+#
+#   kubectl apply -f examples/kind/pitfall.yaml
+#
+# Change the passwords below before applying (they must match in both places).
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pitfall-secrets
+  namespace: ia-gateway
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: change-me
+  PITFALL_DATABASE_URL: postgresql://pitfall:change-me@pitfall-postgres:5432/pitfall
+  PITFALL_API_KEY: change-me-too
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pitfall-config
+  namespace: ia-gateway
+data:
+  PITFALL_EMBEDDER: litellm
+  # bge-m3: multilingual (French ok), 1024 dimensions. Pull it once in Ollama.
+  PITFALL_EMBEDDING_MODEL: ollama/bge-m3
+  PITFALL_EMBEDDING_API_BASE: http://ollama.ia-serving.svc.cluster.local:11434
+  PITFALL_EMBEDDING_DIM: "1024"
+  PITFALL_MAX_DISTANCE: "0.25"  # measured for bge-m3, see README
+  PITFALL_TTL_DAYS: "30"
+  PITFALL_MAX_WARNINGS: "2"
+  PITFALL_ESCALATE_AFTER: "3"
+  # hint = say an answer was rejected without quoting it (quoting made small models copy it); quote = old behaviour
+  PITFALL_WARNING_MODE: hint
+  PITFALL_HINT_TEMPLATE: "Un utilisateur a jugé incorrecte une réponse précédente à une question proche de la suivante (raison : {reasons}). Si tu n'es pas sûr de la réponse, dis-le clairement au lieu de deviner. N'avance pas de chiffre, de date ni de référence légale que tu ne peux pas vérifier."
+  PITFALL_ESCALATION_MESSAGE: "Je ne peux pas vous donner de réponse fiable à cette question. Consultez votre contrat ou contactez votre conseiller."
+  # After the LLM call: notice added to answers produced after warnings ("" = none)
+  PITFALL_UNCERTAIN_NOTICE: "À vérifier : des réponses précédentes à cette question ont été signalées comme incorrectes."
+  # Distance under which a new answer repeats a rejected one: measure it, see README
+  PITFALL_MAX_ANSWER_DISTANCE: "0.2"
+  # block = a repeated wrong answer is replaced by the escalation message; flag = served with the notice
+  PITFALL_REPEAT_POLICY: block
+  # Second attempt before blocking a repeat (0 = off). PITFALL_RETRY_MODEL: another LiteLLM model name, empty = same model
+  PITFALL_RETRY_ATTEMPTS: "1"
+  PITFALL_RETRY_TEMPERATURE: "1.0"
+  PITFALL_RETRY_MODEL: ""
+  PITFALL_RETRY_NOTE: "Ta première réponse répétait une réponse déjà rejetée par un utilisateur. Réponds autrement, ou dis clairement que tu ne sais pas."
+---
+# Dedicated Postgres with pgvector: the existing postgres-0 is left untouched.
+apiVersion: v1
+kind: Service
+metadata:
+  name: pitfall-postgres
+  namespace: ia-gateway
+spec:
+  selector:
+    app: pitfall-postgres
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: pitfall-postgres
+  namespace: ia-gateway
+spec:
+  serviceName: pitfall-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pitfall-postgres
+  template:
+    metadata:
+      labels:
+        app: pitfall-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/pgvector/pgvector:pg16
+          env:
+            - name: POSTGRES_USER
+              value: pitfall
+            - name: POSTGRES_DB
+              value: pitfall
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pitfall-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "pitfall"]
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Vote API
+apiVersion: v1
+kind: Service
+metadata:
+  name: pitfall-api
+  namespace: ia-gateway
+spec:
+  selector:
+    app: pitfall-api
+  ports:
+    - port: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pitfall-api
+  namespace: ia-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pitfall-api
+  template:
+    metadata:
+      labels:
+        app: pitfall-api
+    spec:
+      initContainers:
+        # Wait for the database before starting the API.
+        - name: wait-db
+          image: docker.io/pgvector/pgvector:pg16
+          command: ["sh", "-c", "until pg_isready -h pitfall-postgres -U pitfall; do sleep 2; done"]
+      containers:
+        - name: api
+          # Same image as the LiteLLM pod (LiteLLM + pitfall-memory), see examples/kind/README.md
+          image: localhost/litellm-pitfall:0.4.0
+          imagePullPolicy: IfNotPresent
+          command: ["pitfall-memory-api"]
+          envFrom:
+            - configMapRef:
+                name: pitfall-config
+            - secretRef:
+                name: pitfall-secrets
+          ports:
+            - containerPort: 8001
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            periodSeconds: 5

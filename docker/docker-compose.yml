@@ -1,0 +1,48 @@
+services:
+  db:
+    image: docker.io/pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: pitfall
+      POSTGRES_PASSWORD: pitfall
+      POSTGRES_DB: pitfall
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pitfall"]
+      interval: 3s
+      retries: 20
+
+  # Vote API (and check/record for apps that do not use LiteLLM)
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: pitfall-memory-api
+    env_file: .env
+    environment:
+      PITFALL_DATABASE_URL: postgresql://pitfall:pitfall@db:5432/pitfall
+    ports:
+      - "8001:8001"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # LiteLLM proxy with the pitfall-memory hook
+  proxy:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: litellm --config /app/docker/litellm_config.yaml --port 4000
+    env_file: .env
+    environment:
+      PITFALL_DATABASE_URL: postgresql://pitfall:pitfall@db:5432/pitfall
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+volumes:
+  pgdata:
